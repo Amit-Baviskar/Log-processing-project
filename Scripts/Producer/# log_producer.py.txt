@@ -1,0 +1,26 @@
+# log_producer.py
+
+pip install kafka-python
+
+
+from kafka import KafkaProducer
+import time, json, random
+
+producer = KafkaProducer(
+    bootstrap_servers='localhost:9092',
+    value_serializer=lambda v: json.dumps(v).encode('utf-8')
+)
+
+apps = ["payment-service", "user-service", "order-service"]
+levels = ["INFO", "WARN", "ERROR"]
+
+while True:
+    log = {
+        "app": random.choice(apps),
+        "level": random.choice(levels),
+        "message": "Simulated log message",
+        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S")
+    }
+    producer.send("Log_processing", log)
+    print("Produced:", log)
+    time.sleep(1)

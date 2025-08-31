@@ -1,0 +1,59 @@
+# log_consumer_s3.py
+
+pip install s3fs 
+
+from kafka import KafkaConsumer
+import json, boto3, pandas as pd, os
+from datetime import datetime
+
+# --- Config ---
+KAFKA_TOPIC = "Log_processing"
+BOOTSTRAP_SERVERS = "localhost:9092"
+S3_BUCKET = "my-log-bucket"   # <-- change this to your S3 bucket
+BATCH_SIZE = 50               # write every 50 logs
+LOCAL_TMP_DIR = "tmp_logs"    # local folder for parquet files
+
+# Create temp folder if not exists
+os.makedirs(LOCAL_TMP_DIR, exist_ok=True)
+
+# --- Kafka Consumer ---
+consumer = KafkaConsumer(
+    KAFKA_TOPIC,
+    bootstrap_servers=BOOTSTRAP_SERVERS,
+    auto_offset_reset='earliest',
+    value_deserializer=lambda v: json.loads(v.decode('utf-8'))
+)
+
+# --- AWS S3 Client ---
+s3 = boto3.client("s3")
+
+batch = []
+
+print("🚀 Starting log consumer for S3 storage...")
+
+for log in consumer:
+    data = log.value
+    batch.append(data)
+
+    if len(batch) >= BATCH_SIZE:
+        # Convert batch to DataFrame
+        df = pd.DataFrame(batch)
+
+        # File naming + partitioning
+        now = datetime.utcnow()
+        file_name = f"logs_{now.strftime('%Y%m%d_%H%M%S')}.parquet"
+        local_path = os.path.join(LOCAL_TMP_DIR, file_name)
+
+        # Save locally as parquet
+        df.to_parquet(local_path, engine="pyarrow", index=False)
+
+        # S3 key with partitions (year/month/day)
+        s3_key = f"logs/year={now.year}/month={now.month:02d}/day={now.day:02d}/{file_name}"
+
+        # Upload to S3
+        s3.upload_file(local_path, S3_BUCKET, s3_key)
+        print(f"✅ Uploaded {file_name} to s3://{S3_BUCKET}/{s3_key}")
+
+        # Clear batch + remove local file
+        batch.clear()
+        os.remove(local_path)
